@@ -1,0 +1,46 @@
+name: Vehicle CI-CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            libgtest-dev
+
+      - name: Configure CMake
+        run: cmake -S . -B build
+
+      - name: Build application libraries
+        run: cmake --build build --parallel
+
+      - name: Run unit tests
+        run: |
+          ctest --test-dir build --output-on-failure
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vehicle-build
+          path: |
+            build/libperception.a
+            build/libvehicle_control.a
+            build/test_perception
+            build/test_vehicle_control
