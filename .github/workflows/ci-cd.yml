@@ -42,5 +42,7 @@ jobs:
           path: |
             build/libperception.a
             build/libvehicle_control.a
+            build/libvirtual_hal.a
             build/test_perception
             build/test_vehicle_control
+            build/test_hal

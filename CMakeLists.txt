@@ -53,3 +53,40 @@ include(GoogleTest)
 
 gtest_discover_tests(test_perception)
 gtest_discover_tests(test_vehicle_control)
+
+
+# Phase 2: Hardware Abstraction Layer
+
+add_library(virtual_hal
+    hal/radar_stub.cpp
+    hal/actuator_stub.cpp
+)
+
+target_include_directories(virtual_hal PUBLIC
+    hal
+)
+
+# Expose HAL interfaces to ECU libraries
+
+target_include_directories(perception PUBLIC
+    hal
+)
+
+target_include_directories(vehicle_control PUBLIC
+    hal
+)
+
+# HAL unit and integration tests
+
+add_executable(test_hal
+    tests/test_hal.cpp
+)
+
+target_link_libraries(test_hal PRIVATE
+    perception
+    vehicle_control
+    virtual_hal
+    GTest::gtest_main
+)
+
+gtest_discover_tests(test_hal)
