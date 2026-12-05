@@ -1,3 +1,4 @@
+#include "radar_hal.h"
 #include "perception.h"
 #include <cmath>
 
@@ -18,4 +19,11 @@ float calculateAcceleration(float radarDistance)
     }
 
     return ACCELERATION;
+}
+
+float processRadar(RadarHAL& radar)
+{
+    float distance = radar.readDistance();
+
+    return calculateAcceleration(distance);
 }

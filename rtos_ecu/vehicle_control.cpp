@@ -1,3 +1,4 @@
+#include "actuator_hal.h"
 #include "vehicle_control.h"
 
 float updateVelocity(float velocity,
@@ -13,3 +14,10 @@ float updateVelocity(float velocity,
 
     return newVelocity;
 }
+
+void applyControl(ActuatorHAL& actuator,
+                  float accelerationRequest)
+{
+    actuator.writeCommand(accelerationRequest);
+}
+
