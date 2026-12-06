@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(VehicleCICDDemo LANGUAGES CXX)
+project(VehicleCICDDemo LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -90,3 +90,85 @@ target_link_libraries(test_hal PRIVATE
 )
 
 gtest_discover_tests(test_hal)
+
+
+# ==========================================
+# Phase 3: Distributed Embedded Architecture
+# ==========================================
+
+find_package(Threads REQUIRED)
+
+# Linux ECU executable
+
+add_executable(linux_ecu_sim
+    linux_ecu/main.cpp
+)
+
+target_link_libraries(linux_ecu_sim PRIVATE
+    perception
+    virtual_hal
+    Threads::Threads
+)
+
+# FreeRTOS configuration
+
+add_library(freertos_config INTERFACE)
+
+target_include_directories(freertos_config
+    SYSTEM INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/rtos_ecu
+)
+
+set(FREERTOS_PORT "GCC_POSIX"
+    CACHE STRING "" FORCE)
+
+set(FREERTOS_HEAP "4"
+    CACHE STRING "" FORCE)
+
+# Download FreeRTOS kernel
+
+include(FetchContent)
+
+FetchContent_Declare(
+    freertos_kernel
+
+    GIT_REPOSITORY
+        https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+
+    GIT_TAG V11.2.0
+
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(freertos_kernel)
+
+# FreeRTOS ECU executable
+
+add_executable(rtos_ecu_sim
+    rtos_ecu/main.cpp
+)
+
+target_link_libraries(rtos_ecu_sim PRIVATE
+    vehicle_control
+    virtual_hal
+    freertos_kernel
+    Threads::Threads
+)
+
+# Executable smoke tests
+
+add_test(
+    NAME LinuxECUSmokeTest
+    COMMAND linux_ecu_sim
+)
+
+add_test(
+    NAME FreeRTOSECUSmokeTest
+    COMMAND rtos_ecu_sim
+)
+
+set_tests_properties(
+    LinuxECUSmokeTest
+    FreeRTOSECUSmokeTest
+    PROPERTIES TIMEOUT 10
+)
