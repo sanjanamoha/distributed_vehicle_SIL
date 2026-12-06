@@ -19,7 +19,9 @@ jobs:
   # ========================================
 
   build:
+
     name: Build Linux and FreeRTOS ECUs
+
     runs-on: ubuntu-24.04
 
     steps:
@@ -43,10 +45,12 @@ jobs:
             -DENABLE_CAN_INTEGRATION=ON
 
       - name: Compile applications
-        run: cmake --build build --parallel
+        run: |
+          cmake --build build --parallel
 
       - name: Package compiled build
-        run: tar -czf compiled-build.tar.gz build
+        run: |
+          tar -czf compiled-build.tar.gz build
 
       - name: Upload compiled build
         uses: actions/upload-artifact@v4
@@ -54,6 +58,7 @@ jobs:
           name: compiled-build
           path: compiled-build.tar.gz
           retention-days: 1
+          if-no-files-found: error
 
 
   # ========================================
@@ -61,8 +66,11 @@ jobs:
   # ========================================
 
   unit-tests:
+
     name: Unit Tests
+
     needs: build
+
     runs-on: ubuntu-24.04
 
     steps:
@@ -76,21 +84,25 @@ jobs:
           name: compiled-build
 
       - name: Extract build
-        run: tar -xzf compiled-build.tar.gz
+        run: |
+          tar -xzf compiled-build.tar.gz
 
       - name: Execute unit tests
         run: |
           ctest --test-dir build \
             --output-on-failure \
             --no-tests=error \
-            -R "^(PerceptionTest|VehicleControlTest|RadarHALTest|ActuatorHALTest|CANMessageTest)"
+            -R "^(PerceptionTest|VehicleControlTest|RadarHALTest|ActuatorHALTest|CANMessageTest)" \
+            --output-junit "${{ github.workspace }}/unit-test-results.xml"
 
       - name: Upload unit test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-report
-          path: build/Testing/Temporary/LastTest.log
+          path: |
+            unit-test-results.xml
+            build/Testing/Temporary/LastTest.log
 
 
   # ========================================
@@ -98,8 +110,11 @@ jobs:
   # ========================================
 
   hal-integration-tests:
+
     name: HAL Integration Tests
+
     needs: build
+
     runs-on: ubuntu-24.04
 
     steps:
@@ -113,30 +128,37 @@ jobs:
           name: compiled-build
 
       - name: Extract build
-        run: tar -xzf compiled-build.tar.gz
+        run: |
+          tar -xzf compiled-build.tar.gz
 
       - name: Execute HAL integration tests
         run: |
           ctest --test-dir build \
             --output-on-failure \
             --no-tests=error \
-            -R HALIntegrationTest
+            -R HALIntegrationTest \
+            --output-junit "${{ github.workspace }}/hal-test-results.xml"
 
-      - name: Upload HAL test report
+      - name: Upload HAL integration report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: hal-integration-report
-          path: build/Testing/Temporary/LastTest.log
+          path: |
+            hal-test-results.xml
+            build/Testing/Temporary/LastTest.log
 
 
   # ========================================
-  # JOB 4: SMOKE TESTS
+  # JOB 4: ECU SMOKE TESTS
   # ========================================
 
   smoke-tests:
+
     name: ECU Smoke Tests
+
     needs: build
+
     runs-on: ubuntu-24.04
 
     steps:
@@ -150,24 +172,34 @@ jobs:
           name: compiled-build
 
       - name: Extract build
-        run: tar -xzf compiled-build.tar.gz
+        run: |
+          tar -xzf compiled-build.tar.gz
 
       - name: Verify Linux executable
-        run: test -x build/linux_ecu_sim
+        run: |
+          test -x build/linux_ecu_sim
 
       - name: Verify FreeRTOS executable
-        run: test -x build/rtos_ecu_sim
+        run: |
+          test -x build/rtos_ecu_sim
 
       - name: Install CAN utilities
         run: |
           sudo apt-get update
-          sudo apt-get install -y can-utils iproute2
+          sudo apt-get install -y \
+            can-utils \
+            iproute2
 
-      - name: Setup virtual CAN
+      - name: Setup virtual CAN interface
         run: |
-          sudo modprobe vcan || true
-          sudo ip link add dev vcan0 type vcan
+          if ! ip link show vcan0 >/dev/null 2>&1; then
+            sudo modprobe vcan || true
+            sudo ip link add dev vcan0 type vcan
+          fi
+
           sudo ip link set up vcan0
+
+          ip link show vcan0
 
       - name: Execute ECU startup smoke test
         run: |
@@ -185,13 +217,26 @@ jobs:
 
           grep -q "Ready" rtos.log
 
-          timeout 5s ./build/linux_ecu_sim
+          timeout 5s ./build/linux_ecu_sim > linux.log 2>&1
 
           wait "$RTOS_PID"
 
+          cat linux.log
           cat rtos.log
 
+          grep -q "Completed" linux.log
           grep -q "Completed" rtos.log
+
+          echo "ECU SMOKE TEST PASSED"
+
+      - name: Upload smoke test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-report
+          path: |
+            linux.log
+            rtos.log
 
 
   # ========================================
@@ -199,8 +244,11 @@ jobs:
   # ========================================
 
   can-integration-tests:
+
     name: CAN Integration Tests
+
     needs: build
+
     runs-on: ubuntu-24.04
 
     steps:
@@ -214,7 +262,8 @@ jobs:
           name: compiled-build
 
       - name: Extract build
-        run: tar -xzf compiled-build.tar.gz
+        run: |
+          tar -xzf compiled-build.tar.gz
 
       - name: Install CAN dependencies
         run: |
@@ -226,30 +275,165 @@ jobs:
 
       - name: Setup virtual CAN interface
         run: |
-          sudo modprobe vcan || true
-          sudo ip link add dev vcan0 type vcan
+          if ! ip link show vcan0 >/dev/null 2>&1; then
+            sudo modprobe vcan || true
+            sudo ip link add dev vcan0 type vcan
+          fi
+
           sudo ip link set up vcan0
+
           ip link show vcan0
 
       - name: Execute CAN integration tests
         run: |
           ctest --test-dir build \
             --no-tests=error \
-            -R "^CANIntegrationTest$" -V
+            -R "^CANIntegrationTest$" \
+            -V \
+            --output-junit "${{ github.workspace }}/can-test-results.xml"
 
       - name: Upload CAN integration report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: can-integration-report
-          path: build/Testing/Temporary/LastTest.log
+          path: |
+            can-test-results.xml
+            build/Testing/Temporary/LastTest.log
 
 
   # ========================================
-  # JOB 6: RELEASE ARTIFACT GENERATION
+  # JOB 6: SYSTEM LEVEL SIL TESTS
+  # ========================================
+
+  system-tests:
+
+    name: System Level SIL Tests
+
+    needs: build
+
+    runs-on: ubuntu-24.04
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download compiled build
+        uses: actions/download-artifact@v4
+        with:
+          name: compiled-build
+
+      - name: Extract build
+        run: |
+          tar -xzf compiled-build.tar.gz
+
+      - name: Install simulation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            python3 \
+            can-utils \
+            iproute2
+
+      - name: Setup virtual CAN interface
+        run: |
+          if ! ip link show vcan0 >/dev/null 2>&1; then
+            sudo modprobe vcan || true
+            sudo ip link add dev vcan0 type vcan
+          fi
+
+          sudo ip link set up vcan0
+
+          ip link show vcan0
+
+      - name: Execute system level SIL tests
+        run: |
+          ctest --test-dir build \
+            -L "^system$" \
+            --no-tests=error \
+            -V \
+            --output-junit "${{ github.workspace }}/sil-test-results.xml"
+
+      - name: Upload SIL test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sil-test-report
+          path: |
+            sil-test-results.xml
+            build/Testing/Temporary/LastTest.log
+
+
+  # ========================================
+  # JOB 7: FAULT INJECTION TESTS
+  # ========================================
+
+  fault-injection-tests:
+
+    name: Fault Injection Tests
+
+    needs: build
+
+    runs-on: ubuntu-24.04
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download compiled build
+        uses: actions/download-artifact@v4
+        with:
+          name: compiled-build
+
+      - name: Extract build
+        run: |
+          tar -xzf compiled-build.tar.gz
+
+      - name: Install simulation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            python3 \
+            can-utils \
+            iproute2
+
+      - name: Setup virtual CAN interface
+        run: |
+          if ! ip link show vcan0 >/dev/null 2>&1; then
+            sudo modprobe vcan || true
+            sudo ip link add dev vcan0 type vcan
+          fi
+
+          sudo ip link set up vcan0
+
+          ip link show vcan0
+
+      - name: Execute fault injection tests
+        run: |
+          ctest --test-dir build \
+            -L "^fault_injection$" \
+            --no-tests=error \
+            -V \
+            --output-junit "${{ github.workspace }}/fault-test-results.xml"
+
+      - name: Upload fault injection report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fault-injection-report
+          path: |
+            fault-test-results.xml
+            build/Testing/Temporary/LastTest.log
+
+
+  # ========================================
+  # JOB 8: RELEASE ARTIFACT GENERATION
   # ========================================
 
   release-artifacts:
+
     name: Generate Release Artifacts
 
     needs:
@@ -258,6 +442,8 @@ jobs:
       - hal-integration-tests
       - smoke-tests
       - can-integration-tests
+      - system-tests
+      - fault-injection-tests
 
     runs-on: ubuntu-24.04
 
@@ -269,30 +455,38 @@ jobs:
           name: compiled-build
 
       - name: Extract build
-        run: tar -xzf compiled-build.tar.gz
+        run: |
+          tar -xzf compiled-build.tar.gz
 
-      - name: Generate validated artifacts
+      - name: Package validated binaries
+        run: |
+          tar -czf vehicle-binaries.tar.gz \
+            -C build \
+            linux_ecu_sim \
+            rtos_ecu_sim \
+            libperception.a \
+            libvehicle_control.a \
+            libvirtual_hal.a \
+            libvirtual_can.a \
+            test_perception \
+            test_vehicle_control \
+            test_hal \
+            test_can_messages
+
+      - name: Upload validated artifacts
         uses: actions/upload-artifact@v4
         with:
           name: vehicle-build
-          path: |
-            build/libperception.a
-            build/libvehicle_control.a
-            build/libvirtual_hal.a
-            build/libvirtual_can.a
-            build/linux_ecu_sim
-            build/rtos_ecu_sim
-            build/test_perception
-            build/test_vehicle_control
-            build/test_hal
-            build/test_can_messages
+          path: vehicle-binaries.tar.gz
+          if-no-files-found: error
 
 
   # ========================================
-  # JOB 7: FINAL QUALITY GATE
+  # JOB 9: FINAL QUALITY GATE
   # ========================================
 
   build-and-test:
+
     name: build-and-test
 
     if: always()
@@ -303,6 +497,8 @@ jobs:
       - hal-integration-tests
       - smoke-tests
       - can-integration-tests
+      - system-tests
+      - fault-injection-tests
       - release-artifacts
 
     runs-on: ubuntu-24.04
@@ -310,35 +506,50 @@ jobs:
     steps:
 
       - name: Verify all pipeline stages
+
         env:
           BUILD: ${{ needs.build.result }}
           UNIT: ${{ needs.unit-tests.result }}
           HAL: ${{ needs.hal-integration-tests.result }}
           SMOKE: ${{ needs.smoke-tests.result }}
           CAN: ${{ needs.can-integration-tests.result }}
+          SIL: ${{ needs.system-tests.result }}
+          FAULT: ${{ needs.fault-injection-tests.result }}
           RELEASE: ${{ needs.release-artifacts.result }}
 
         run: |
-          echo "Build: $BUILD"
-          echo "Unit Tests: $UNIT"
-          echo "HAL Integration: $HAL"
-          echo "Smoke Tests: $SMOKE"
-          echo "CAN Integration: $CAN"
-          echo "Release Artifacts: $RELEASE"
+          echo "========================================"
+          echo "       VEHICLE CI/CD PIPELINE REPORT"
+          echo "========================================"
+
+          echo "Build:                 $BUILD"
+          echo "Unit Tests:            $UNIT"
+          echo "HAL Integration:       $HAL"
+          echo "Smoke Tests:           $SMOKE"
+          echo "CAN Integration:       $CAN"
+          echo "System Level SIL:      $SIL"
+          echo "Fault Injection:       $FAULT"
+          echo "Release Artifacts:     $RELEASE"
+
+          echo "========================================"
 
           if [[ "$BUILD" == "success" &&
                 "$UNIT" == "success" &&
                 "$HAL" == "success" &&
                 "$SMOKE" == "success" &&
                 "$CAN" == "success" &&
+                "$SIL" == "success" &&
+                "$FAULT" == "success" &&
                 "$RELEASE" == "success" ]]; then
 
             echo "QUALITY GATE PASSED"
+
             exit 0
 
           else
 
             echo "QUALITY GATE FAILED"
+
             exit 1
 
           fi
