@@ -1,5 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
+#include <cstddef>
+#include <string>
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -17,57 +19,44 @@ static VirtualCAN can;
 
 static constexpr float CONTROL_DT = 0.1f;
 
-static constexpr size_t NUM_REQUESTS = 7;
+static constexpr float SAFE_BRAKING = -5.0f;
 
-// Task 1: Receive acceleration requests over CAN
+static size_t numRequests = 7;
+
+// Task 1: CAN reception
 
 void canReceiveTask(void* parameters)
 {
     CANMessages::Frame frame{};
     float acceleration = 0.0f;
 
-    TickType_t lastMessageTime =
-        xTaskGetTickCount();
-
-    size_t receivedCount = 0;
-
-    while (receivedCount < NUM_REQUESTS)
+    while (true)
     {
-        if (can.receive(frame) &&
-            CANMessages::decodeAcceleration(
-                frame, acceleration))
+        if (can.receive(frame))
         {
-            BaseType_t result = xQueueSend(
-                accelerationQueue,
-                &acceleration,
-                pdMS_TO_TICKS(100));
+            if (CANMessages::decodeAcceleration(
+                    frame, acceleration))
+            {
+                BaseType_t result = xQueueSend(
+                    accelerationQueue,
+                    &acceleration,
+                    pdMS_TO_TICKS(100));
 
-            configASSERT(result == pdPASS);
+                configASSERT(result == pdPASS);
+            }
+            else
+            {
+                std::printf(
+                    "[FreeRTOS ECU] Invalid CAN frame rejected\n");
 
-            lastMessageTime =
-                xTaskGetTickCount();
-
-            ++receivedCount;
+                std::fflush(stdout);
+            }
         }
         else
         {
-            TickType_t elapsed =
-                xTaskGetTickCount() - lastMessageTime;
-
-            if (elapsed >= pdMS_TO_TICKS(5000))
-            {
-                std::fprintf(
-                    stderr,
-                    "[FreeRTOS ECU] CAN timeout\n");
-
-                std::_Exit(EXIT_FAILURE);
-            }
-
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
-
-    vTaskSuspend(nullptr);
 }
 
 // Task 2: Vehicle control
@@ -77,14 +66,49 @@ void vehicleControlTask(void* parameters)
     float velocity = 0.0f;
     float request = 0.0f;
 
-    for (size_t i = 0; i < NUM_REQUESTS; ++i)
+    for (size_t i = 0; i < numRequests; ++i)
     {
+        TickType_t timeout =
+            pdMS_TO_TICKS(i == 0 ? 5000 : 500);
+
         BaseType_t result = xQueueReceive(
             accelerationQueue,
             &request,
-            portMAX_DELAY);
+            timeout);
 
-        configASSERT(result == pdPASS);
+        // Communication watchdog
+
+        if (result != pdPASS)
+        {
+            applyControl(actuator, SAFE_BRAKING);
+
+            velocity = updateVelocity(
+                velocity,
+                actuator.getAppliedAcceleration(),
+                CONTROL_DT);
+
+            std::printf(
+                "[FreeRTOS ECU] FAULT: CAN_TIMEOUT\n");
+
+            std::printf(
+                "[FreeRTOS ECU] FALLBACK:"
+                " Request: %.1f m/s^2"
+                " | Throttle: %.0f%%"
+                " | Brake: %.0f%%"
+                " | Velocity: %.2f m/s\n",
+                SAFE_BRAKING,
+                actuator.getThrottlePWM(),
+                actuator.getBrakePWM(),
+                velocity);
+
+            std::fflush(stdout);
+
+            // Fault-specific simulation exit code
+
+            std::_Exit(2);
+        }
+
+        // Normal control operation
 
         applyControl(actuator, request);
 
@@ -112,8 +136,38 @@ void vehicleControlTask(void* parameters)
     std::_Exit(EXIT_SUCCESS);
 }
 
-int main()
+int main(int argc, char* argv[])
 {
+    // Configure expected number of control cycles
+
+    if (argc > 2)
+    {
+        return EXIT_FAILURE;
+    }
+
+    if (argc == 2)
+    {
+        try
+        {
+            std::string input = argv[1];
+            size_t parsed = 0;
+
+            int count = std::stoi(input, &parsed);
+
+            if (parsed != input.size() ||
+                count <= 0 || count > 1000)
+            {
+                return EXIT_FAILURE;
+            }
+
+            numRequests = static_cast<size_t>(count);
+        }
+        catch (...)
+        {
+            return EXIT_FAILURE;
+        }
+    }
+
     if (!can.open("vcan0"))
     {
         std::fprintf(

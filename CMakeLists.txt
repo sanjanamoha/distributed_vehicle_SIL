@@ -246,3 +246,77 @@ if(ENABLE_CAN_INTEGRATION)
     )
 
 endif()
+
+
+# ==========================================
+# Phase 5: System Level SIL Testing
+# ==========================================
+
+if(ENABLE_CAN_INTEGRATION)
+
+    # System level tests
+
+    foreach(SCENARIO
+        clear_road
+        obstacle_detected
+        obstacle_removed
+    )
+
+        add_test(
+            NAME SIL_${SCENARIO}
+
+            COMMAND
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_system.py
+                $<TARGET_FILE_DIR:linux_ecu_sim>
+                ${SCENARIO}
+        )
+
+        set_tests_properties(
+            SIL_${SCENARIO}
+            PROPERTIES
+                TIMEOUT 20
+                LABELS "system"
+                RESOURCE_LOCK virtual_can_bus
+        )
+
+    endforeach()
+
+    # Fault injection tests
+
+    foreach(SCENARIO
+        radar_failure
+        communication_loss
+        invalid_can_message
+    )
+
+        add_test(
+            NAME FI_${SCENARIO}
+
+            COMMAND
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_system.py
+                $<TARGET_FILE_DIR:linux_ecu_sim>
+                ${SCENARIO}
+        )
+
+        set_tests_properties(
+            FI_${SCENARIO}
+            PROPERTIES
+                TIMEOUT 20
+                LABELS "fault_injection"
+                RESOURCE_LOCK virtual_can_bus
+        )
+
+    endforeach()
+
+    # Prevent simultaneous access to the same
+    # virtual CAN bus during parallel testing
+
+    set_tests_properties(
+        CANIntegrationTest
+        PROPERTIES
+            RESOURCE_LOCK virtual_can_bus
+    )
+
+endif()
