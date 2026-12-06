@@ -5,6 +5,28 @@ project(VehicleCICDDemo LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Code coverage configuration
+
+option(
+    ENABLE_COVERAGE
+    "Enable GCC code coverage"
+    OFF
+)
+
+if(ENABLE_COVERAGE)
+
+    add_compile_options(
+        -O0
+        -g
+        --coverage
+    )
+
+    add_link_options(
+        --coverage
+    )
+
+endif()
+
 # Linux ECU library
 add_library(perception
     linux_ecu/perception.cpp
