@@ -71,3 +71,15 @@ build/
 cmake-build-*/
 .vscode/
 __pycache__/
+
+build-*/
+dist/
+release/
+coverage/
+
+*.gcda
+*.gcno
+*.gcov
+*.tar.gz
+*.sha256
+*.log

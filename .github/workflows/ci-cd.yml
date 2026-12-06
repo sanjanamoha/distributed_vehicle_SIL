@@ -506,50 +506,37 @@ jobs:
     steps:
 
       - name: Verify all pipeline stages
-
         env:
-          BUILD: ${{ needs.build.result }}
-          UNIT: ${{ needs.unit-tests.result }}
-          HAL: ${{ needs.hal-integration-tests.result }}
-          SMOKE: ${{ needs.smoke-tests.result }}
-          CAN: ${{ needs.can-integration-tests.result }}
-          SIL: ${{ needs.system-tests.result }}
-          FAULT: ${{ needs.fault-injection-tests.result }}
-          RELEASE: ${{ needs.release-artifacts.result }}
+          JOB_RESULTS: ${{ toJSON(needs) }}
 
         run: |
-          echo "========================================"
-          echo "       VEHICLE CI/CD PIPELINE REPORT"
-          echo "========================================"
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
 
-          echo "Build:                 $BUILD"
-          echo "Unit Tests:            $UNIT"
-          echo "HAL Integration:       $HAL"
-          echo "Smoke Tests:           $SMOKE"
-          echo "CAN Integration:       $CAN"
-          echo "System Level SIL:      $SIL"
-          echo "Fault Injection:       $FAULT"
-          echo "Release Artifacts:     $RELEASE"
+          jobs = json.loads(os.environ["JOB_RESULTS"])
 
-          echo "========================================"
+          failed = False
 
-          if [[ "$BUILD" == "success" &&
-                "$UNIT" == "success" &&
-                "$HAL" == "success" &&
-                "$SMOKE" == "success" &&
-                "$CAN" == "success" &&
-                "$SIL" == "success" &&
-                "$FAULT" == "success" &&
-                "$RELEASE" == "success" ]]; then
+          print("=" * 50)
+          print("VEHICLE CI/CD PIPELINE REPORT")
+          print("=" * 50)
 
-            echo "QUALITY GATE PASSED"
+          for name, job in jobs.items():
 
-            exit 0
+              result = job["result"]
 
-          else
+              print(f"{name:35} {result}")
 
-            echo "QUALITY GATE FAILED"
+              if result != "success":
+                  failed = True
 
-            exit 1
+          print("=" * 50)
 
-          fi
+          if failed:
+              print("QUALITY GATE FAILED")
+              sys.exit(1)
+
+          print("QUALITY GATE PASSED")
+          PY
