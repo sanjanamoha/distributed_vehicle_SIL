@@ -1,13 +1,17 @@
+
 name: Vehicle CI-CD Pipeline
 
 on:
   push:
     branches: [main]
+
   pull_request:
     branches: [main]
+
   workflow_dispatch:
 
 jobs:
+
   build-and-test:
 
     runs-on: ubuntu-latest
@@ -21,19 +25,33 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            git \
             build-essential \
             cmake \
             libgtest-dev
 
-      - name: Configure CMake
+      - name: Configure CMake and FreeRTOS
         run: cmake -S . -B build
 
-      - name: Build application libraries
+      - name: Build Linux and FreeRTOS ECUs
         run: cmake --build build --parallel
 
       - name: Run unit tests
         run: |
-          ctest --test-dir build --output-on-failure
+          ctest --test-dir build \
+            --output-on-failure \
+            -E "HALIntegrationTest|SmokeTest"
+
+      - name: Run HAL integration tests
+        run: |
+          ctest --test-dir build \
+            --output-on-failure \
+            -R HALIntegrationTest
+
+      - name: Run ECU smoke tests
+        run: |
+          ctest --test-dir build \
+            -R SmokeTest -V
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -46,3 +64,5 @@ jobs:
             build/test_perception
             build/test_vehicle_control
             build/test_hal
+            build/linux_ecu_sim
+            build/rtos_ecu_sim
