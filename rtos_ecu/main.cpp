@@ -7,51 +7,70 @@
 
 #include "vehicle_control.h"
 #include "actuator_stub.h"
+#include "virtual_can.h"
+#include "can_messages.h"
 
 static QueueHandle_t accelerationQueue = nullptr;
 
 static ActuatorStub actuator;
+static VirtualCAN can;
 
 static constexpr float CONTROL_DT = 0.1f;
 
-static constexpr float accelerationRequests[] = {
-    2.0f,
-    2.0f,
-    2.0f,
-    -5.0f,
-    -5.0f,
-    -5.0f,
-    2.0f
-};
+static constexpr size_t NUM_REQUESTS = 7;
 
-static constexpr size_t NUM_REQUESTS =
-    sizeof(accelerationRequests) /
-    sizeof(accelerationRequests[0]);
+// Task 1: Receive acceleration requests over CAN
 
-// Task 1: Simulated acceleration input
-
-void inputTask(void* parameters)
+void canReceiveTask(void* parameters)
 {
-    TickType_t lastWakeTime = xTaskGetTickCount();
+    CANMessages::Frame frame{};
+    float acceleration = 0.0f;
 
-    for (float request : accelerationRequests)
+    TickType_t lastMessageTime =
+        xTaskGetTickCount();
+
+    size_t receivedCount = 0;
+
+    while (receivedCount < NUM_REQUESTS)
     {
-        BaseType_t result = xQueueSend(
-            accelerationQueue,
-            &request,
-            pdMS_TO_TICKS(100));
+        if (can.receive(frame) &&
+            CANMessages::decodeAcceleration(
+                frame, acceleration))
+        {
+            BaseType_t result = xQueueSend(
+                accelerationQueue,
+                &acceleration,
+                pdMS_TO_TICKS(100));
 
-        configASSERT(result == pdPASS);
+            configASSERT(result == pdPASS);
 
-        vTaskDelayUntil(
-            &lastWakeTime,
-            pdMS_TO_TICKS(100));
+            lastMessageTime =
+                xTaskGetTickCount();
+
+            ++receivedCount;
+        }
+        else
+        {
+            TickType_t elapsed =
+                xTaskGetTickCount() - lastMessageTime;
+
+            if (elapsed >= pdMS_TO_TICKS(5000))
+            {
+                std::fprintf(
+                    stderr,
+                    "[FreeRTOS ECU] CAN timeout\n");
+
+                std::_Exit(EXIT_FAILURE);
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
     }
 
     vTaskSuspend(nullptr);
 }
 
-// Task 2: Vehicle control and actuator output
+// Task 2: Vehicle control
 
 void vehicleControlTask(void* parameters)
 {
@@ -67,11 +86,7 @@ void vehicleControlTask(void* parameters)
 
         configASSERT(result == pdPASS);
 
-        // Apply request through hardware abstraction
-
         applyControl(actuator, request);
-
-        // Update simulated vehicle velocity
 
         velocity = updateVelocity(
             velocity,
@@ -79,7 +94,7 @@ void vehicleControlTask(void* parameters)
             CONTROL_DT);
 
         std::printf(
-            "[FreeRTOS ECU] Request: %.1f m/s^2"
+            "[FreeRTOS ECU] CAN RX: %.1f m/s^2"
             " | Throttle: %.0f%%"
             " | Brake: %.0f%%"
             " | Velocity: %.2f m/s\n",
@@ -94,16 +109,19 @@ void vehicleControlTask(void* parameters)
     std::printf("[FreeRTOS ECU] Completed\n");
     std::fflush(stdout);
 
-    // Terminate the host simulation after the test sequence.
-    // This is not part of production RTOS task behavior.
-
     std::_Exit(EXIT_SUCCESS);
 }
 
 int main()
 {
-    std::printf("[FreeRTOS ECU] Started\n");
-    std::fflush(stdout);
+    if (!can.open("vcan0"))
+    {
+        std::fprintf(
+            stderr,
+            "[FreeRTOS ECU] Failed to open vcan0\n");
+
+        return EXIT_FAILURE;
+    }
 
     accelerationQueue = xQueueCreate(
         4,
@@ -114,8 +132,8 @@ int main()
     BaseType_t result;
 
     result = xTaskCreate(
-        inputTask,
-        "InputTask",
+        canReceiveTask,
+        "CANReceive",
         configMINIMAL_STACK_SIZE,
         nullptr,
         2,
@@ -133,9 +151,10 @@ int main()
 
     configASSERT(result == pdPASS);
 
-    vTaskStartScheduler();
+    std::printf("[FreeRTOS ECU] Ready\n");
+    std::fflush(stdout);
 
-    // Reaching here indicates scheduler startup failure.
+    vTaskStartScheduler();
 
     return EXIT_FAILURE;
 }

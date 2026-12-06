@@ -1,4 +1,3 @@
-
 name: Vehicle CI-CD Pipeline
 
 on:
@@ -14,7 +13,7 @@ jobs:
 
   build-and-test:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
 
@@ -24,34 +23,55 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
+
           sudo apt-get install -y \
             git \
             build-essential \
             cmake \
-            libgtest-dev
+            libgtest-dev \
+            python3 \
+            can-utils \
+            iproute2
 
       - name: Configure CMake and FreeRTOS
-        run: cmake -S . -B build
+        run: |
+          cmake -S . -B build \
+            -DENABLE_CAN_INTEGRATION=ON
 
       - name: Build Linux and FreeRTOS ECUs
-        run: cmake --build build --parallel
+        run: |
+          cmake --build build --parallel
 
       - name: Run unit tests
         run: |
           ctest --test-dir build \
             --output-on-failure \
-            -E "HALIntegrationTest|SmokeTest"
+            --no-tests=error \
+            -E "HALIntegrationTest|CANIntegrationTest"
 
       - name: Run HAL integration tests
         run: |
           ctest --test-dir build \
             --output-on-failure \
+            --no-tests=error \
             -R HALIntegrationTest
 
-      - name: Run ECU smoke tests
+      - name: Setup virtual CAN interface
+        run: |
+          if ! ip link show vcan0 >/dev/null 2>&1; then
+            sudo modprobe vcan || true
+            sudo ip link add dev vcan0 type vcan
+          fi
+
+          sudo ip link set up vcan0
+
+          ip link show vcan0
+
+      - name: Run CAN integration tests
         run: |
           ctest --test-dir build \
-            -R SmokeTest -V
+            --no-tests=error \
+            -R "^CANIntegrationTest$" -V
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -61,8 +81,11 @@ jobs:
             build/libperception.a
             build/libvehicle_control.a
             build/libvirtual_hal.a
+            build/libvirtual_can.a
             build/test_perception
             build/test_vehicle_control
             build/test_hal
+            build/test_can_messages
             build/linux_ecu_sim
             build/rtos_ecu_sim
+            build/Testing/Temporary/LastTest.log

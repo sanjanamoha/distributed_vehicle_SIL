@@ -4,10 +4,21 @@
 
 #include "perception.h"
 #include "radar_stub.h"
+#include "virtual_can.h"
+#include "can_messages.h"
 
 int main()
 {
     RadarStub radar;
+    VirtualCAN can;
+
+    if (!can.open("vcan0"))
+    {
+        std::cerr
+            << "[Linux ECU] Failed to open vcan0\n";
+
+        return 1;
+    }
 
     const float radarDistances[] = {
         50.0f,
@@ -19,7 +30,9 @@ int main()
         50.0f
     };
 
-    std::cout << "[Linux ECU] Started\n";
+    std::cout
+        << "[Linux ECU] Started"
+        << std::endl;
 
     for (float distance : radarDistances)
     {
@@ -27,10 +40,21 @@ int main()
 
         float request = processRadar(radar);
 
+        CANMessages::Frame frame =
+            CANMessages::encodeAcceleration(request);
+
+        if (!can.send(frame))
+        {
+            std::cerr
+                << "[Linux ECU] CAN transmission failed\n";
+
+            return 1;
+        }
+
         std::cout
             << "[Linux ECU] Radar: "
-            << radar.readDistance()
-            << " m | Acceleration request: "
+            << distance
+            << " m | CAN TX: "
             << request
             << " m/s^2"
             << std::endl;
@@ -39,7 +63,9 @@ int main()
             std::chrono::milliseconds(100));
     }
 
-    std::cout << "[Linux ECU] Completed\n";
+    std::cout
+        << "[Linux ECU] Completed"
+        << std::endl;
 
     return 0;
 }
